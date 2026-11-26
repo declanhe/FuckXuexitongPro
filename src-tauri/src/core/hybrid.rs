@@ -18,7 +18,6 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rand::Rng;
 use tauri::{AppHandle, Manager as _, WebviewUrl, WebviewWindowBuilder};
 
 use super::decode;
@@ -96,8 +95,9 @@ pub async fn setup_player_window(app: &AppHandle, session: &CxSession) -> Result
     let cookies = session.export_cookie_list();
     // off-main 调用 with_webview：fire-and-forget 投递到事件循环执行，不阻塞。
     // 同队列后续的导航 eval 天然排在注入之后，cookie 必先于首个请求生效。
+    #[cfg(windows)]
     win.with_webview(move |platform| {
-        // 注入会话 cookie（CookieManager COM）
+        // 注入会话 cookie（CookieManager COM，Windows/WebView2 专属）
         let _ = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
             unsafe {
                 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -125,6 +125,8 @@ pub async fn setup_player_window(app: &AppHandle, session: &CxSession) -> Result
         })();
     })
     .map_err(|e| CxError::msg(format!("cookie 注入失败: {e}")))?;
+    #[cfg(not(windows))]
+    let _ = cookies;
 
     // 给注入消息一点处理时间，然后挪到屏幕外并显示（不抢焦点）。
     // set_position 用物理坐标：-32000 远超任何显示器范围。注意实际落点会经

@@ -1,4 +1,4 @@
-//! FuckXuexitongPro 核心引擎 —— Samueli924/chaoxing 的 Rust 移植。
+//! FuckXuexitongPro 核心引擎。
 //!
 //! 模块对应关系：
 //! - [`crypto`]:  api/cipher.py（登录 AES）+ api/base.py::get_enc（心跳 MD5）

@@ -1,6 +1,6 @@
 //! FuckXuexitongPro 应用入口。
 //!
-//! 特性（与 FuckZhihuishuPro 相同的产品形态）：
+//! 特性：
 //! - 关闭窗口默认最小化到托盘，刷课任务在后台继续
 //! - 托盘菜单：显示主窗口 / 退出
 //! - 数据目录 fallback：部分安全软件（如华硕 TuringShield、联想 PC Manager）
@@ -46,7 +46,7 @@ pub fn run() {
             // 候选按优先级排列，第一个可写的生效：
             // 1. %APPDATA%（标准位置，安装版首选）
             // 2. exe 旁（便携模式，如 D 盘绿色目录）
-            // 3. %USERPROFILE%\FuckZhihuishuPro-Data（AppData 被安全软件拦截、
+            // 3. %USERPROFILE%\FuckXuexitongPro-Data（AppData 被安全软件拦截、
             //    exe 又在 Program Files 时的兜底）
             // 4. %TEMP%（绝对兜底）
             let exe_dir = std::env::current_exe()
