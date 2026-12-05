@@ -1,6 +1,6 @@
 [package]
 name = "fuckxuexitongpro"
-version = "1.0.1"
+version = "1.0.2"
 description = "FuckXuexitongPro - 超星学习通刷课助手"
 authors = ["Declan He"]
 edition = "2024"

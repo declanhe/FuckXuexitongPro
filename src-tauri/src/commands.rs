@@ -11,6 +11,7 @@ use crate::core::engine::{Engine, TaskConfig};
 use crate::core::error::CxError;
 use crate::core::login::{self, QrStatus};
 use crate::core::session::CxSession;
+use crate::core::tiku::{DirectOutcome, Question, Tiku};
 
 /// 全局应用状态。
 pub struct AppState {
@@ -40,6 +41,12 @@ impl AppState {
             end_thre: cfg.end_threshold,
             limit_minutes: cfg.limit_minutes,
         }
+    }
+
+    /// 按当前配置构建题库（未启用/配置不完整时返回 None）。
+    pub fn build_tiku(&self) -> Option<Tiku> {
+        let cfg = self.config.lock().unwrap().tiku.clone();
+        Tiku::new(cfg, &self.data_dir)
     }
 }
 
@@ -164,14 +171,23 @@ pub async fn restore_login(state: State<'_, AppState>) -> std::result::Result<bo
 
 #[tauri::command]
 pub async fn get_courses(
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> std::result::Result<serde_json::Value, String> {
     if !state.session.is_logged_in() {
+        let _ = tauri::Emitter::emit(&app, "session-expired", ());
         return Err(err_to_string(CxError::NotLoggedIn));
     }
-    let list = crate::core::courses::get_course_list(&state.session)
-        .await
-        .map_err(err_to_string)?;
+    let list = match crate::core::courses::get_course_list(&state.session).await {
+        Ok(list) => list,
+        Err(e) => {
+            // 服务器判定登录失效（cookies 过期）：广播给前端回登录页
+            if matches!(e, CxError::NotLoggedIn) {
+                let _ = tauri::Emitter::emit(&app, "session-expired", ());
+            }
+            return Err(err_to_string(e));
+        }
+    };
     let courses: Vec<CourseItem> = list
         .into_iter()
         .map(|(name, id)| CourseItem { name, id })
@@ -237,6 +253,108 @@ pub fn set_queue_paused(app: AppHandle, state: State<'_, AppState>, paused: bool
 #[tauri::command]
 pub fn clear_queue(app: AppHandle, state: State<'_, AppState>) {
     state.engine.clear_queue(&app)
+}
+
+// ---------------- 题库 ----------------
+
+/// 题库连通性测试：用一道真实常见题直查（不走缓存），
+/// 并区分"搜到答案 / 题库可用但未收录示例题 / 额度流控 / 完全不可达"。
+#[tauri::command]
+pub async fn test_tiku(
+    state: State<'_, AppState>,
+) -> std::result::Result<serde_json::Value, String> {
+    let tiku = state
+        .build_tiku()
+        .ok_or_else(|| "自动答题未启用或题库配置不完整（请检查 provider 与 token/key）".to_string())?;
+    let providers = tiku
+        .provider_names()
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>();
+    // 示例题用真实常见题（题库普遍收录），比自造的"1+1"更能验证连通性
+    let q = Question {
+        id: "selftest".into(),
+        title: "中国的首都是哪里？".into(),
+        options: vec![
+            "A. 北京".into(),
+            "B. 上海".into(),
+            "C. 广州".into(),
+            "D. 深圳".into(),
+        ],
+        q_type: "single".into(),
+        type_code: "0".into(),
+    };
+    match tiku.query_direct(&q).await {
+        DirectOutcome::Hit { answer, provider } => Ok(serde_json::json!({
+            "ok": true,
+            "providers": providers,
+            "provider": provider,
+            "answer": answer,
+        })),
+        // 题库有正常响应但没这道题：配置/网络没问题，属于命中率问题
+        DirectOutcome::Responded { provider } => Ok(serde_json::json!({
+            "ok": true,
+            "providers": providers,
+            "provider": provider,
+            "note": "no_answer",
+        })),
+        DirectOutcome::Throttled { provider, message } => Ok(serde_json::json!({
+            "ok": false,
+            "providers": providers,
+            "provider": provider,
+            "reason": "throttled",
+            "message": message,
+        })),
+        DirectOutcome::Unavailable { detail } => Ok(serde_json::json!({
+            "ok": false,
+            "providers": providers,
+            "reason": "unreachable",
+            "message": if detail.is_empty() {
+                "题库没有返回任何可用内容（网络异常或配置有误）".to_string()
+            } else {
+                detail
+            },
+        })),
+    }
+}
+
+/// 真站点只读自检：找一门课里的第一个章节测验，取题 + 字体解密 + 题库查询，
+/// **绝不提交**（用于验证真实页面解析/答题链路是否正常）。
+#[tauri::command]
+pub async fn diagnose_quiz(
+    state: State<'_, AppState>,
+) -> std::result::Result<serde_json::Value, String> {
+    if !state.session.is_logged_in() {
+        return Err(err_to_string(CxError::NotLoggedIn));
+    }
+    let tiku = state
+        .build_tiku()
+        .ok_or_else(|| "自动答题未启用或题库配置不完整".to_string())?;
+    let emit = crate::core::events::Emitter::new(std::sync::Arc::new(|_| {}));
+    match crate::core::work::find_and_preview_quiz(
+        &state.session,
+        &tiku,
+        tiku.config(),
+        2,
+        8,
+        &emit,
+    )
+    .await
+    {
+        Ok(Some(pv)) => Ok(serde_json::json!({
+            "found": true,
+            "course": pv.course,
+            "chapter": pv.chapter,
+            "count": pv.questions.len(),
+            "hit": pv.questions.iter().filter(|q| q.from_bank).count(),
+            "questions": pv.questions,
+        })),
+        Ok(None) => Ok(serde_json::json!({
+            "found": false,
+            "message": "前 2 门课、每门前 8 个未完成小节里都没有找到章节测验（可能课程没有测验或都已做完）",
+        })),
+        Err(e) => Err(err_to_string(e)),
+    }
 }
 
 // ---------------- 配置 ----------------

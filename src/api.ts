@@ -2,11 +2,47 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
+export interface TikuConfig {
+  /** 是否启用自动答题（关闭时章节测验跳过） */
+  enabled: boolean;
+  /** provider 列表（逗号分隔，按顺序回退） */
+  providers: string;
+  /** false = 只保存不提交 */
+  submit: boolean;
+  /** 最低题库覆盖率（0~1） */
+  cover_rate: number;
+  /** 搜题间隔（秒） */
+  delay: number;
+  /** 言溪 / LIKE 知识库 token（逗号分隔） */
+  tokens: string;
+  like_search: boolean;
+  like_vision: boolean;
+  like_model: string;
+  /** TikuAdapter 地址 */
+  adapter_url: string;
+  ai_endpoint: string;
+  ai_key: string;
+  ai_model: string;
+  min_interval_seconds: number;
+  http_proxy: string;
+  siliconflow_key: string;
+  siliconflow_model: string;
+  siliconflow_endpoint: string;
+  go_authorization: string;
+  go_min_interval: number;
+  true_list: string;
+  false_list: string;
+  /** 答错自动重做 */
+  redo_enabled: boolean;
+  max_retries: number;
+}
+
 export interface AppConfig {
   speed: number;
   end_threshold: number;
   limit_minutes: number;
   minimize_to_tray: boolean;
+  tiku: TikuConfig;
 }
 
 export interface CourseItem {
@@ -30,6 +66,10 @@ export interface CourseEvent {
   paused?: boolean;
   quiz?: boolean;
   question?: string;
+  /** work_result：题库命中数 / 是否提交 / 成绩 */
+  found?: number;
+  submitted?: boolean;
+  score?: number | null;
 }
 
 export interface CourseEventPayload {
@@ -75,6 +115,18 @@ export const api = {
   clearQueue: () => invoke<void>("clear_queue"),
   getConfig: () => invoke<AppConfig>("get_config"),
   saveConfig: (config: AppConfig) => invoke<void>("save_config", { config }),
+  testTiku: () =>
+    invoke<{
+      ok: boolean;
+      providers: string[];
+      provider?: string;
+      answer?: string;
+      /** 题库可用但示例题未收录 */
+      note?: "no_answer";
+      /** 失败原因：额度流控 / 不可达 */
+      reason?: "throttled" | "unreachable";
+      message?: string;
+    }>("test_tiku"),
   getDataDir: () => invoke<string>("get_data_dir"),
   selfTest: () => invoke<boolean>("self_test"),
 };
@@ -103,4 +155,9 @@ export function parseErr(err: unknown): { kind?: string; message: string } {
     }
   }
   return { message: String(err) };
+}
+
+/** 监听"登录已失效"事件（后端确认服务器会话失效时广播）。 */
+export function onSessionExpired(handler: () => void): Promise<() => void> {
+  return listen("session-expired", () => handler());
 }

@@ -44,6 +44,14 @@ pub enum CourseEvent {
     VideoDone { video_id: String, name: String },
     /// 已自动回答弹题
     QuizAnswered { video_id: String, question: String },
+    /// 章节测验结束：题目总数 / 题库命中数 / 是否提交 / 成绩
+    WorkResult {
+        total: usize,
+        found: usize,
+        submitted: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        score: Option<f64>,
+    },
     /// 跳过某项。reason 为机器可读代码：watched / quiz / resource
     Skipped { name: String, reason: String },
     /// 整门课程完成。code：course_finished / finished / stopped / captcha

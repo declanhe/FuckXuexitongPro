@@ -23,7 +23,7 @@ use tauri::{AppHandle, Manager as _, WebviewUrl, WebviewWindowBuilder};
 use super::decode;
 use super::error::{Result, CxError};
 use super::events::{sleep_or_stop, CourseEvent, Emitter, PauseToken, StopToken};
-use super::runner::CourseRef;
+use super::runner::{CourseRef, CxRunner};
 use super::session::CxSession;
 
 /// 播放器窗口标签（lib.rs 的窗口关闭逻辑依赖此命名）
@@ -316,6 +316,40 @@ pub async fn run_hybrid_course(
                 reason: "locked".into(),
             });
             continue;
+        }
+
+        // 章节测验 / 文档 / 阅读等非视频任务：浏览器只负责视频，
+        // 这些纯接口任务用 HTTP 补做（否则章节任务点不齐、后续章节解锁不了）
+        {
+            let tiku = app
+                .try_state::<crate::commands::AppState>()
+                .and_then(|s| s.build_tiku());
+            let mut side = CxRunner::new(
+                session.clone(),
+                1.0,
+                1.0,
+                0,
+                stop.clone(),
+                pause.clone(),
+                tiku,
+            );
+            match side.run_side_jobs(&course, &point, emit).await {
+                Ok(()) => {}
+                Err(CxError::Stopped) => return Err(CxError::Stopped),
+                Err(CxError::Captcha) => {
+                    emit.emit(CourseEvent::CaptchaRequired);
+                    return Err(CxError::Captcha);
+                }
+                Err(CxError::TimeLimit) => {
+                    emit.emit(CourseEvent::LimitReached);
+                    return Ok(());
+                }
+                Err(e) => {
+                    emit.emit(CourseEvent::Failed {
+                        msg: format!("非视频任务处理失败: {e}"),
+                    });
+                }
+            }
         }
 
         // 该知识点的各卡片页（num=0..6），逐页真实播放

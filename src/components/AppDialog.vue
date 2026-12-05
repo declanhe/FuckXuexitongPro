@@ -1,38 +1,78 @@
 <template>
-  <Teleport to="body">
-    <Transition name="dlg">
-      <div v-if="dialogState.open" class="dlg-mask" @mousedown.self="cancel">
-        <div class="dlg-box" role="alertdialog">
-          <div class="dlg-icon">!</div>
-          <p class="dlg-msg">{{ dialogState.message }}</p>
-          <div class="dlg-btns">
-            <button
+  <AlertDialogRoot :open="dialogState.open" @update:open="onOpenChange">
+    <AlertDialogPortal>
+      <AlertDialogOverlay class="fixed inset-0 z-50 bg-black/45" />
+      <AlertDialogContent
+        class="fixed top-1/2 left-1/2 z-50 w-[calc(100%-3rem)] max-w-[400px] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-popover p-5 text-popover-foreground shadow-lg outline-none"
+      >
+        <div class="flex items-start gap-3">
+          <div
+            class="flex size-9 shrink-0 items-center justify-center rounded-full"
+            :class="
+              dialogState.danger
+                ? 'bg-destructive/12 text-destructive'
+                : 'bg-primary/12 text-primary'
+            "
+          >
+            <TriangleExclamationPoint class="size-4" />
+          </div>
+          <div class="min-w-0 flex-1 space-y-1.5">
+            <AlertDialogTitle class="text-sm font-semibold">
+              {{ dialogState.danger ? t("dlg.warnTitle") : t("dlg.title") }}
+            </AlertDialogTitle>
+            <AlertDialogDescription
+              class="text-xs leading-relaxed text-muted-foreground whitespace-pre-wrap break-words"
+            >
+              {{ dialogState.message }}
+            </AlertDialogDescription>
+          </div>
+        </div>
+
+        <div class="mt-5 flex justify-end gap-2">
+          <AlertDialogCancel as-child>
+            <Button
               v-if="dialogState.mode === 'confirm'"
-              class="btn-ghost"
+              variant="outline"
+              size="sm"
               @click="cancel"
             >
               {{ t("dlg.cancel") }}
-            </button>
-            <button
+            </Button>
+          </AlertDialogCancel>
+          <AlertDialogAction as-child>
+            <Button
               ref="okBtn"
-              :class="dialogState.danger ? 'btn-danger' : 'btn-primary'"
+              :variant="dialogState.danger ? 'destructive' : 'default'"
+              size="sm"
               @click="ok"
             >
               {{ t("dlg.ok") }}
-            </button>
-          </div>
+            </Button>
+          </AlertDialogAction>
         </div>
-      </div>
-    </Transition>
-  </Teleport>
+      </AlertDialogContent>
+    </AlertDialogPortal>
+  </AlertDialogRoot>
 </template>
 
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { nextTick, ref, watch } from "vue";
+import {
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogOverlay,
+  AlertDialogPortal,
+  AlertDialogRoot,
+  AlertDialogTitle,
+} from "reka-ui";
+import { TriangleExclamationPoint } from "@lucide/vue";
 import { dialogState, settleDialog } from "../dialog";
 import { t } from "../i18n";
+import { Button } from "./ui";
 
-const okBtn = ref<HTMLButtonElement | null>(null);
+const okBtn = ref<{ $el?: HTMLElement } | null>(null);
 
 function ok() {
   settleDialog(true);
@@ -42,115 +82,16 @@ function cancel() {
   settleDialog(false);
 }
 
-function onKey(e: KeyboardEvent) {
-  if (!dialogState.open) return;
-  if (e.key === "Escape") {
-    e.preventDefault();
-    cancel();
-  } else if (e.key === "Enter") {
-    e.preventDefault();
-    ok();
-  }
+/** 点遮罩 / 按 Esc 关闭时按"取消"结算（统一收口到 settleDialog） */
+function onOpenChange(open: boolean) {
+  if (!open && dialogState.open) cancel();
 }
 
+// 打开时把焦点放在"确定"上（Enter 直接确认），与旧实现行为一致
 watch(
   () => dialogState.open,
   (v) => {
-    if (v) {
-      window.addEventListener("keydown", onKey);
-      nextTick(() => okBtn.value?.focus());
-    } else {
-      window.removeEventListener("keydown", onKey);
-    }
+    if (v) nextTick(() => okBtn.value?.$el?.focus());
   }
 );
-
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 </script>
-
-<style scoped>
-.dlg-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  background: rgba(0, 0, 0, 0.42);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-
-/* 圆角矩形卡片：颜色走主题变量，亮/暗模式自动适配 */
-.dlg-box {
-  background: var(--card);
-  border-radius: 16px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
-  padding: 28px 28px 24px;
-  width: 100%;
-  max-width: 440px;
-}
-
-/* 红色惊叹号徽标 */
-.dlg-icon {
-  width: 46px;
-  height: 46px;
-  border-radius: 50%;
-  background: var(--danger);
-  color: #fff;
-  font-size: 26px;
-  font-weight: 800;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 auto 16px;
-  box-shadow: 0 0 0 6px rgba(229, 72, 77, 0.14);
-  user-select: none;
-}
-
-.dlg-msg {
-  font-size: 16px;
-  line-height: 1.7;
-  color: var(--text);
-  text-align: center;
-  word-break: break-word;
-  white-space: pre-wrap;
-}
-
-/* 两个按钮等大（各占一半宽度），单按钮时整行 */
-.dlg-btns {
-  display: flex;
-  gap: 12px;
-  margin-top: 22px;
-}
-
-.dlg-btns button {
-  flex: 1;
-  min-width: 0;
-  font-size: 15px;
-  padding: 11px 0;
-}
-
-/* 进出场：淡入 + 轻微缩放 */
-.dlg-enter-active,
-.dlg-leave-active {
-  transition: opacity 0.16s ease;
-}
-
-.dlg-enter-active .dlg-box,
-.dlg-leave-active .dlg-box {
-  transition: transform 0.16s ease;
-}
-
-.dlg-enter-from,
-.dlg-leave-to {
-  opacity: 0;
-}
-
-.dlg-enter-from .dlg-box {
-  transform: scale(0.94);
-}
-
-.dlg-leave-to .dlg-box {
-  transform: scale(0.96);
-}
-</style>

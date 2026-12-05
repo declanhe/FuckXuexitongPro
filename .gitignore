@@ -29,3 +29,6 @@ src-tauri/gen/schemas
 
 # 发布产物：含 exe/安装包/便携 zip 与本机测试产生的数据目录（cookies.json！），绝不入库
 release
+
+# UI 预览构建产物
+scripts/ui-preview/dist

@@ -287,6 +287,8 @@ async fn run_one_course(
     }));
 
     emitter.emit(CourseEvent::logc("task_start", "任务开始", ""));
+    // 每门课开始前重读配置并构建题库（设置改动即时生效）
+    let tiku = _app.try_state::<AppState>().and_then(|s| s.build_tiku());
     // 先走协议模拟（可倍速，快）；若该课程的服务器"接受但不记账"，
     // 自动切换浏览器真实播放重刷 —— 用户无需判断课程属于哪一类
     let result = {
@@ -297,6 +299,7 @@ async fn run_one_course(
             cfg.limit_minutes,
             stop.clone(),
             pause.clone(),
+            tiku,
         );
         runner.run_course(&course.id, &course.name, &emitter).await
     };
@@ -339,6 +342,14 @@ async fn run_one_course(
     match &result {
         Ok(()) => {
             emitter.emit(CourseEvent::done("finished", "任务结束"));
+        }
+        Err(CxError::NotLoggedIn) => {
+            // 登录态中途失效：回登录页提示重新登录
+            let _ = _app.emit("session-expired", ());
+            emitter.emit(CourseEvent::done(
+                "not_logged_in",
+                "登录已失效，请重新登录",
+            ));
         }
         Err(CxError::Stopped) => {
             emitter.emit(CourseEvent::done("stopped", "任务已停止"));

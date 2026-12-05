@@ -1,100 +1,178 @@
 <template>
-  <div class="login-page">
-    <div class="login-card card">
-      <div class="logo">
+  <div class="flex h-full flex-col items-center justify-center gap-6 bg-background px-6">
+    <div class="w-full max-w-[400px]">
+      <!-- 品牌 -->
+      <div class="mb-6 flex flex-col items-center gap-3 text-center">
         <div class="logo-mark">学</div>
-        <h1>FXXT Pro</h1>
-        <p class="slogan">{{ t("login.slogan") }}</p>
-      </div>
-
-      <div class="tabs">
-        <button
-          :class="{ active: mode === 'qr' }"
-          @click="switchMode('qr')"
-        >
-          {{ t("login.tabQr") }}
-        </button>
-        <button
-          :class="{ active: mode === 'pwd' }"
-          @click="switchMode('pwd')"
-        >
-          {{ t("login.tabPwd") }}
-        </button>
-        <button
-          v-if="!isMac"
-          :class="{ active: mode === 'browser' }"
-          @click="switchMode('browser')"
-        >
-          {{ t("login.tabBrowser") }}
-        </button>
-      </div>
-
-      <!-- 扫码登录 -->
-      <div v-if="mode === 'qr'" class="qr-panel">
-        <div class="qr-box">
-          <img
-            v-if="qrImg"
-            :src="qrImg"
-            :alt="t('login.qrAlt')"
-            :class="{ dim: qrScanned }"
-          />
-          <div v-else class="qr-loading">{{ qrError || t("login.qrFetching") }}</div>
-          <div v-if="qrScanned" class="qr-overlay" v-html="t('login.qrScanned')"></div>
+        <div class="space-y-1">
+          <h1 class="text-lg font-semibold tracking-tight">FXXT Pro</h1>
+          <p class="text-xs text-muted-foreground">{{ t("login.slogan") }}</p>
         </div>
-        <p class="qr-hint" v-html="t('login.qrHint')"></p>
-        <p class="hint warn-hint" v-if="qrError && qrImg">{{ qrError }}</p>
-        <button class="btn-ghost" @click="startQr" :disabled="!qrImg && qrLoading">
-          {{ t("login.qrRefresh") }}
-        </button>
       </div>
 
-      <!-- 账号密码登录：fanyalogin 加密协议 -->
-      <div v-else-if="mode === 'pwd'" class="pwd-panel">
-        <input
-          type="text"
-          v-model="username"
-          :placeholder="t('login.username')"
-          @keyup.enter="submitPwd"
-          autocomplete="username"
-        />
-        <input
-          type="password"
-          v-model="password"
-          :placeholder="t('login.password')"
-          @keyup.enter="submitPwd"
-          autocomplete="current-password"
-        />
-        <button class="btn-primary" @click="submitPwd" :disabled="pwdBusy">
-          {{ pwdBusy ? t("login.pwdBusy") : t("login.pwdSubmit") }}
-        </button>
-        <p class="hint warn-hint" v-if="pwdError">{{ pwdError }}</p>
-        <p class="hint">{{ t("login.pwdTip") }}</p>
-      </div>
+      <Card>
+        <CardContent class="pt-5">
+          <!-- 登录态失效：回到登录页时说明原因 -->
+          <Alert v-if="notice === 'expired'" variant="warning" class="mb-4">
+            <TriangleExclamationPoint class="mt-0.5 size-4 shrink-0 text-warning" />
+            <AlertDescription class="text-foreground">
+              {{ t("login.sessionExpired") }}
+            </AlertDescription>
+          </Alert>
 
-      <!-- 浏览器登录：主窗口切换到学习通登录页，扫码/账密/滑块/短信都在网页里完成 -->
-      <div v-else class="pwd-panel">
-        <p class="hint browser-hint" v-html="t('login.browserHint')"></p>
-        <button class="btn-primary" @click="openBrowser" :disabled="browserOpening">
-          {{ browserOpening ? t("login.opening") : t("login.openBrowser") }}
-        </button>
-        <p class="hint warn-hint" v-if="browserError">{{ browserError }}</p>
-        <p class="hint">{{ t("login.browserTip") }}</p>
-      </div>
+          <Tabs v-model="mode" class="gap-4">
+            <TabsList class="w-full">
+              <TabsTrigger value="qr" class="flex-1">
+                <ScanLine />
+                {{ t("login.tabQr") }}
+              </TabsTrigger>
+              <TabsTrigger value="pwd" class="flex-1">
+                <KeyRound />
+                {{ t("login.tabPwd") }}
+              </TabsTrigger>
+              <TabsTrigger v-if="!isMac" value="browser" class="flex-1">
+                <PanelLeft />
+                {{ t("login.tabBrowser") }}
+              </TabsTrigger>
+            </TabsList>
+
+            <!-- 扫码登录 -->
+            <div v-if="mode === 'qr'" class="flex flex-col items-center gap-4">
+              <div
+                class="relative flex size-[196px] items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30"
+              >
+                <img
+                  v-if="qrImg"
+                  :src="qrImg"
+                  :alt="t('login.qrAlt')"
+                  class="size-full object-contain transition-all"
+                  :class="{ 'scale-95 opacity-40 blur-[2px]': qrScanned }"
+                />
+                <div
+                  v-else
+                  class="flex flex-col items-center gap-2 px-3 text-center text-xs text-muted-foreground"
+                >
+                  <LoaderCircle v-if="qrLoading" class="size-5 animate-spin" />
+                  <span class="break-words leading-relaxed">{{
+                    qrError || t("login.qrFetching")
+                  }}</span>
+                </div>
+                <div
+                  v-if="qrScanned"
+                  class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/80 text-center"
+                >
+                  <CircleCheck class="size-7 text-primary" />
+                  <span class="text-sm font-medium">{{ t("login.qrScannedText") }}</span>
+                </div>
+              </div>
+
+              <p class="text-center text-xs leading-relaxed text-muted-foreground">
+                {{ t("login.qrHintPlain") }}
+              </p>
+
+              <Alert v-if="qrError && qrImg" variant="warning" class="py-2">
+                <AlertDescription class="text-foreground">{{ qrError }}</AlertDescription>
+              </Alert>
+
+              <Button
+                variant="outline"
+                size="sm"
+                class="w-full"
+                :disabled="!qrImg && qrLoading"
+                @click="startQr"
+              >
+                <RefreshCw :class="{ 'animate-spin': qrLoading }" />
+                {{ t("login.qrRefresh") }}
+              </Button>
+            </div>
+
+            <!-- 账号密码登录：fanyalogin 加密协议 -->
+            <div v-else-if="mode === 'pwd'" class="flex flex-col gap-3">
+              <Input
+                v-model="username"
+                :placeholder="t('login.username')"
+                autocomplete="username"
+                @keyup.enter="submitPwd"
+              />
+              <Input
+                v-model="password"
+                type="password"
+                :placeholder="t('login.password')"
+                autocomplete="current-password"
+                @keyup.enter="submitPwd"
+              />
+              <Button :disabled="pwdBusy" @click="submitPwd">
+                <LoaderCircle v-if="pwdBusy" class="animate-spin" />
+                {{ pwdBusy ? t("login.pwdBusy") : t("login.pwdSubmit") }}
+              </Button>
+              <Alert v-if="pwdError" variant="destructive" class="py-2">
+                <AlertDescription class="text-foreground">{{ pwdError }}</AlertDescription>
+              </Alert>
+              <p class="text-center text-xs leading-relaxed text-muted-foreground">
+                {{ t("login.pwdTip") }}
+              </p>
+            </div>
+
+            <!-- 浏览器登录：主窗口切到学习通登录页，账密/滑块/短信都在网页里完成 -->
+            <div v-else class="flex flex-col gap-4">
+              <p class="text-xs leading-relaxed text-muted-foreground">
+                {{ t("login.browserHintPlain") }}
+              </p>
+              <Button :disabled="browserOpening" @click="openBrowser">
+                <LoaderCircle v-if="browserOpening" class="animate-spin" />
+                <PanelLeft v-else />
+                {{ browserOpening ? t("login.opening") : t("login.openBrowser") }}
+              </Button>
+              <Alert v-if="browserError" variant="destructive" class="py-2">
+                <AlertDescription class="text-foreground">{{ browserError }}</AlertDescription>
+              </Alert>
+              <Separator />
+              <p class="text-center text-xs text-muted-foreground">
+                {{ t("login.browserTip") }}
+              </p>
+            </div>
+          </Tabs>
+        </CardContent>
+      </Card>
+
+      <p class="mt-5 text-center text-[11px] leading-relaxed text-muted-foreground">
+        {{ t("login.footer") }}
+      </p>
     </div>
-
-    <p class="footer">
-      {{ t("login.footer") }}
-    </p>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
+import {
+  CircleCheck,
+  KeyRound,
+  LoaderCircle,
+  PanelLeft,
+  RefreshCw,
+  ScanLine,
+  TriangleExclamationPoint,
+} from "@lucide/vue";
 import { api, parseErr } from "../api";
 import { t } from "../i18n";
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  Card,
+  CardContent,
+  Input,
+  Separator,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from "./ui";
 
 const emit = defineEmits<{ done: [] }>();
+
+// 父组件传入的提示（登录态失效时说明原因）
+defineProps<{ notice?: "" | "expired" }>();
 
 // 浏览器登录依赖 WebView2 CookieManager，仅 Windows 提供（macOS 有扫码 + 账密）
 const isMac = /Macintosh|Mac OS X/i.test(navigator.userAgent);
@@ -175,12 +253,6 @@ function stopPoll() {
   currentToken = "";
 }
 
-function switchMode(m: "qr" | "pwd" | "browser") {
-  mode.value = m;
-  if (m === "qr") startQr();
-  else stopPoll();
-}
-
 /** 账号密码登录（fanyalogin AES 协议） */
 async function submitPwd() {
   if (!username.value.trim() || !password.value) return;
@@ -209,51 +281,46 @@ async function openBrowser() {
   }
 }
 
+// 【监听器泄漏修复】同步注册清理钩子（await 之后注册无效），
+// 并用 unmounted 标志处理异步注册期间组件已卸载的竞态。
+let unlistenBrowser: (() => void) | null = null;
+let unmounted = false;
+
 onMounted(async () => {
-  // 内嵌浏览器登录成功 -> 直接进入主界面
   const un = await listen("browser-login-success", () => {
     emit("done");
   });
-  onBeforeUnmount(un);
+  if (unmounted) {
+    un();
+  } else {
+    unlistenBrowser = un;
+  }
 });
 
-onBeforeUnmount(stopPoll);
+onBeforeUnmount(() => {
+  unmounted = true;
+  stopPoll();
+  unlistenBrowser?.();
+  unlistenBrowser = null;
+});
+// 切回扫码页时刷新二维码；离开扫码页停止轮询
+watch(mode, (m) => {
+  if (m === "qr") startQr();
+  else stopPoll();
+});
 startQr();
 </script>
 
 <style scoped>
-.login-page {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 20px;
-}
-
-.login-card {
-  width: 420px;
-  padding: 36px 40px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.logo {
-  text-align: center;
-  margin-bottom: 22px;
-}
-
 .logo-mark {
   position: relative;
   overflow: hidden;
-  width: 64px;
-  height: 64px;
-  margin: 0 auto 10px;
+  width: 48px;
+  height: 48px;
   background: linear-gradient(135deg, var(--primary), #f97316);
-  border-radius: 16px;
+  border-radius: 12px;
   color: #fff;
-  font-size: 32px;
+  font-size: 22px;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -267,139 +334,11 @@ startQr();
   left: -25%;
   top: 50%;
   width: 150%;
-  height: 7px;
-  border-radius: 4px;
+  height: 5px;
+  border-radius: 3px;
   background: #e0483c;
-  box-shadow: 0 0 0 2px #fff;
+  box-shadow: 0 0 0 1.5px #fff;
   transform: translateY(-50%) rotate(45deg);
   pointer-events: none;
-}
-
-.logo h1 {
-  font-size: 22px;
-  letter-spacing: 0.5px;
-}
-
-.slogan {
-  color: var(--text-sub);
-  font-size: 12px;
-  margin-top: 6px;
-}
-
-.tabs {
-  display: flex;
-  background: var(--tab-bg);
-  border-radius: 10px;
-  padding: 4px;
-  margin-bottom: 22px;
-  width: 100%;
-}
-
-.tabs button {
-  flex: 1;
-  padding: 9px 4px;
-  white-space: nowrap;
-  background: transparent;
-  border-radius: 8px;
-  font-size: 15px;
-  color: var(--text-sub);
-}
-
-.tabs button.active {
-  background: var(--tab-active-bg);
-  color: var(--primary-dark);
-  font-weight: 600;
-  box-shadow: 0 1px 3px var(--tab-active-shadow);
-}
-
-.qr-panel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-}
-
-.qr-box {
-  position: relative;
-  width: 200px;
-  height: 200px;
-  border: 1px solid var(--input-border);
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-}
-
-.qr-box img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.qr-box img.dim {
-  filter: blur(3px) opacity(0.5);
-}
-
-.qr-loading {
-  color: var(--text-sub);
-  font-size: 13px;
-  padding: 10px;
-  text-align: center;
-  cursor: pointer;
-}
-
-.qr-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: var(--tab-active-bg);
-  color: var(--primary-dark);
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.8;
-  text-align: center;
-}
-
-.hint {
-  color: var(--text-sub);
-  font-size: 12.5px;
-  text-align: center;
-  line-height: 1.7;
-}
-
-/* 扫码提示：红色药丸，一眼看到该用什么扫 */
-.qr-hint {
-  margin: 4px 0 2px;
-  padding: 9px 16px;
-  border-radius: 999px;
-  background: rgba(224, 52, 60, 0.12);
-  color: var(--primary-dark);
-  font-size: 13.5px;
-  font-weight: 600;
-  text-align: center;
-}
-
-html.dark .qr-hint {
-  color: var(--primary);
-}
-
-.warn-hint {
-  color: var(--danger);
-}
-
-.pwd-panel {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.footer {
-  color: #9aa7ae;
-  font-size: 12px;
 }
 </style>

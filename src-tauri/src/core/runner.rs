@@ -1,11 +1,11 @@
 //! 单课程刷课执行器 —— 对应 chaoxing `main.py::process_course/process_chapter/process_job`
-//! 与 `api/base.py::study_video/study_document/study_read`。
+//! 与 `api/base.py::study_video/study_document/study_read/study_work`。
 //!
 //! 流程：
 //! 1. 章节树遍历（studentcourse），跳过已完成/未解锁章节
 //! 2. 每个知识点拉任务卡片（knowledge/cards num=0..6，mArg）
 //! 3. 分派：video/audio 模拟播放 + 心跳上报；document/read 单请求完成；
-//!    workid（章节测验）/live 跳过（v1 不作答，避免乱答影响成绩）
+//!    workid（章节测验）自动答题（题库未启用时跳过）；live 跳过
 //!
 //! 暂停语义与 FZHS 引擎一致：暂停时视频循环冻结进度、不上报、不计时限。
 
@@ -19,6 +19,8 @@ use super::decode::{self, CxJob, JobInfo, JobType};
 use super::error::{Result, CxError};
 use super::events::{sleep_or_stop, CourseEvent, Emitter, PauseToken, StopToken};
 use super::session::{now_ms, AUDIO_REFERER, CxSession, VIDEO_REFERER};
+use super::tiku::Tiku;
+use super::work::{self, WorkResult};
 
 const STATUS_URL: &str = "https://mooc1.chaoxing.com/ananas/status";
 const LOG_URL: &str = "https://mooc1.chaoxing.com/mooc-ans/multimedia/log/a";
@@ -64,9 +66,14 @@ pub struct CxRunner {
     pause: PauseToken,
     /// 本轮累计学习秒数（时限用）
     fucked_time: u64,
+    /// 章节测验题库（未启用时为 None，测验任务跳过）
+    tiku: Option<Tiku>,
+    /// 章节测验已回滚次数（对应 Chaoxing.rollback_times：回滚后不再受覆盖率限制）
+    rollback_times: u32,
 }
 
 impl CxRunner {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         session: Arc<CxSession>,
         speed: f64,
@@ -74,6 +81,7 @@ impl CxRunner {
         limit_minutes: u64,
         stop: StopToken,
         pause: PauseToken,
+        tiku: Option<Tiku>,
     ) -> Self {
         Self {
             session,
@@ -83,6 +91,8 @@ impl CxRunner {
             stop,
             pause,
             fucked_time: 0,
+            tiku,
+            rollback_times: 0,
         }
     }
 
@@ -358,6 +368,83 @@ impl CxRunner {
         Ok(())
     }
 
+    /// 只处理非视频任务（hybrid 浏览器模式补做文档/阅读/章节测验）。
+    ///
+    /// hybrid 模式只用真实播放器播视频，文档/阅读/测验这些纯接口任务
+    /// 若不补做，会导致章节任务点不齐、后续章节解锁不了。
+    pub async fn run_side_jobs(
+        &mut self,
+        course: &CourseRef,
+        point: &decode::CoursePoint,
+        emit: &Emitter,
+    ) -> Result<()> {
+        let (jobs, info, not_open) = match self.get_job_list(course, point).await {
+            Ok(v) => v,
+            Err(JobFlow::Stopped) => return Err(CxError::Stopped),
+            Err(JobFlow::Captcha) => return Err(CxError::Captcha),
+            Err(JobFlow::TimeLimit) => return Err(CxError::TimeLimit),
+            Err(JobFlow::NeedsBrowser) | Err(JobFlow::Failed(_)) => return Ok(()),
+        };
+        if not_open || jobs.is_empty() {
+            return Ok(());
+        }
+        let mut seen = std::collections::HashSet::new();
+        for job in jobs {
+            if matches!(job.job_type, JobType::Video | JobType::Live) {
+                continue;
+            }
+            if !seen.insert((job.job_type.clone(), job.jobid.clone())) {
+                continue;
+            }
+            match self.process_job(course, &job, &info, emit).await {
+                Ok(()) => {}
+                Err(JobFlow::Stopped) => return Err(CxError::Stopped),
+                Err(JobFlow::Captcha) => return Err(CxError::Captcha),
+                Err(JobFlow::TimeLimit) => return Err(CxError::TimeLimit),
+                Err(JobFlow::NeedsBrowser) => {}
+                Err(JobFlow::Failed(e)) => {
+                    emit.emit(CourseEvent::Failed {
+                        msg: format!("{} 失败: {e}", job_display(&job)),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 只读诊断：拉取某知识点前 N 张卡片（给"真站点自测"用，不产生任何写操作）。
+    pub async fn preview_job_cards(
+        session: &CxSession,
+        course: &CourseRef,
+        point: &decode::CoursePoint,
+        max_num: u8,
+    ) -> Result<(Vec<CxJob>, JobInfo, bool)> {
+        let mut all_jobs: Vec<CxJob> = Vec::new();
+        let mut info = JobInfo::default();
+        for num in 0..=max_num {
+            let query = vec![
+                ("clazzid".to_string(), course.clazz_id.clone()),
+                ("courseid".to_string(), course.course_id.clone()),
+                ("knowledgeid".to_string(), point.id.clone()),
+                ("ut".to_string(), "s".to_string()),
+                ("cpi".to_string(), course.cpi.clone()),
+                ("v".to_string(), "2025-0424-1038-3".to_string()),
+                ("mooc2".to_string(), "1".to_string()),
+                ("num".to_string(), num.to_string()),
+            ];
+            let html = session.get_html(CARDS_URL, &query, &[]).await?;
+            let (jobs, card_info, not_open) = decode::decode_course_card(&html)?;
+            if not_open {
+                return Ok((Vec::new(), JobInfo::default(), true));
+            }
+            all_jobs.extend(jobs);
+            if !card_info.knowledgeid.is_empty() {
+                info = card_info;
+            }
+        }
+        Ok((all_jobs, info, false))
+    }
+
     /// 拉取一个知识点的任务卡片（对应 get_job_list：num 0..6 逐个请求）。
     async fn get_job_list(
         &self,
@@ -446,13 +533,61 @@ impl CxRunner {
                 }
                 Err(e) => Err(JobFlow::from_err(e)),
             },
-            // v1 决策：章节测验/直播不做（避免乱答影响成绩）
+            // 章节测验：题库启用时自动答题，否则跳过（与原项目"未配置题库即跳过"一致）
             JobType::WorkId => {
-                emit.emit(CourseEvent::Skipped {
-                    name: "章节测验".into(),
-                    reason: "quiz".into(),
-                });
-                Ok(())
+                let tiku = self.tiku.take();
+                let result = match tiku.as_ref() {
+                    None => {
+                        emit.emit(CourseEvent::Skipped {
+                            name: "章节测验".into(),
+                            reason: "quiz".into(),
+                        });
+                        Ok(())
+                    }
+                    Some(t) => {
+                        let r = work::study_work(
+                            &self.session,
+                            t,
+                            t.config(),
+                            &course.course_id,
+                            &course.clazz_id,
+                            &course.cpi,
+                            job,
+                            info,
+                            &mut self.rollback_times,
+                            &self.stop,
+                            &self.pause,
+                            emit,
+                        )
+                        .await;
+                        match r {
+                            Ok(WorkResult::Done {
+                                total,
+                                found,
+                                submitted,
+                                score,
+                            }) => {
+                                emit.emit(CourseEvent::WorkResult {
+                                    total,
+                                    found,
+                                    submitted,
+                                    score,
+                                });
+                                Ok(())
+                            }
+                            Ok(WorkResult::Skipped(reason)) => {
+                                emit.emit(CourseEvent::Skipped {
+                                    name: "章节测验".into(),
+                                    reason: reason.clone(),
+                                });
+                                Ok(())
+                            }
+                            Err(e) => Err(JobFlow::from_err(e)),
+                        }
+                    }
+                };
+                self.tiku = tiku;
+                result
             }
             JobType::Live => {
                 emit.emit(CourseEvent::Skipped {

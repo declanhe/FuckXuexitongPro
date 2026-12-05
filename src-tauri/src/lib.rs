@@ -197,6 +197,8 @@ pub fn run() {
             commands::clear_queue,
             commands::get_config,
             commands::save_config,
+            commands::test_tiku,
+            commands::diagnose_quiz,
             commands::self_test,
             commands::get_data_dir,
         ])
